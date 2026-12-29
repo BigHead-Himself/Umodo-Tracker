@@ -276,6 +276,7 @@ impl App for Tracker {
             commands: cmds,
             contexts,
             tips: vec!["Hold Alt and turn the wheel to look closer at the moment under the mouse.".into(), "Drag over any lane to say what that time was for.".into(), "Rules are tried from top to bottom. What you say by hand always stays.".into()],
+            awake: true,
             ..Manifest::new("tracker", "Tracker", "chart-gantt", 205.0, "What you did, when, and what it was for")
         }
     }
@@ -325,15 +326,16 @@ impl App for Tracker {
         self.lanes.get(&a).map(Sight::save).or(self.review.get(&a).map(Review::save)).unwrap_or_else(|| self.ex.save(a))
     }
 
-    fn tick(&mut self, cx: &mut Cx) {
+    /// How much of today has no project yet, and whether anything is noted down.
+    fn beat(&mut self, cx: &mut Cx) -> Option<f64> {
         self.m.items.keep(cx);
         self.m.budget = 1;
         let now = cx.now();
-        // How much is left today: counted again when something has changed, but not all the time.
-        if (self.left.1, self.left.2) != (self.m.mark(), now.at / (5 * MINUTE)) {
+        // Counted again when something has changed, but not all the time.
+        if self.left.2 != now.at / MINUTE || self.left.1 >> 40 != self.m.mark() >> 40 {
             let d = umodo_kit::Period::new(Scale::Day, day_of(now.at, &now)).span(&now);
             let l = self.m.left(cx, d.0, now.at).0;
-            self.left = (l.iter().map(|l| l.us).sum::<i64>() / MINUTE, self.m.mark(), now.at / (5 * MINUTE));
+            self.left = (l.iter().map(|l| l.us).sum::<i64>() / MINUTE, self.m.mark(), now.at / MINUTE);
         }
         if self.left.0 > 0 {
             cx.context(&format!("tracker:left/{}", self.left.0));
@@ -341,6 +343,12 @@ impl App for Tracker {
         if self.paused.is_some() {
             cx.context("tracker:paused");
         }
+        Some(300.0)
+    }
+
+    fn tick(&mut self, cx: &mut Cx) {
+        self.m.items.keep(cx);
+        self.m.budget = 1;
         if let Some(s) = self.last.and_then(|a| self.lanes.get(&a)) {
             cx.context(&format!("tracker:over/{}", s.over.name()));
             if s.shown.get(s.active).is_some_and(|l| by_hand(l)) {
