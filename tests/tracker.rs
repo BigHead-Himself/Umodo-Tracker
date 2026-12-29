@@ -47,12 +47,12 @@ fn time_is_attributed() {
     let mut q = w.window("tracker", "review", json!({}));
     q.size(1300.0, 800.0);
     until(&mut q, "something is left", |q| q.stage.texts.iter().any(|t| t.0.ends_with(" left")));
-    let left = |q: &umodo_try::Quiet| q.stage.texts.iter().filter(|t| t.0 == "Doesn't count").count();
+    let left = |q: &umodo_try::Quiet| q.stage.texts.iter().find(|t| t.0.ends_with(" left")).map(|t| t.0.clone());
     let n = records(&w, "tracker.project").len();
     let many = left(&q);
     run(&mut q, "tracker", "no-count", json!({}));
     until(&mut q, "it doesn't count", |_| records(&w, "tracker.project").len() > n);
-    until(&mut q, "it is gone from the list", |q| left(q) < many || many > 8);
+    until(&mut q, "it is gone from the list", |q| left(q) != many);
     assert!(records(&w, "tracker.project").iter().any(|r| r["v"]["project"] == ""));
 
     // The week as bars, one color for each project.
