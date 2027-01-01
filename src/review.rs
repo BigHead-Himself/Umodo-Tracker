@@ -4,14 +4,16 @@ use crate::Tracker;
 use crate::editor::{For, Pick};
 use crate::lanes::wall;
 use crate::model::{Given, Left, icon_of, rule_of};
-use egui::{ScrollArea, Ui};
-use metalcore::widgets::graph::hour;
-use metalcore::widgets::lanes::duration;
-use metalcore::{Btn, Lane, LaneDid, Lanes, Metal, Span, nest, toggle};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use trakore::{DAY, HOUR};
-use umodo_kit::{Period, Scale, day_of};
+use umodo_formats::types::record::HOUR;
+use umodo_formats::words::{duration, hour};
+use umodo_sdk::color::{Color, theme};
+use umodo_sdk::kit::{Period, Scale, day_of};
+use umodo_sdk::node::{Lane, LaneDid, Span};
+use umodo_sdk::parts::kit::{Lanes, strip};
+use umodo_sdk::parts::{Btn, nest, scroll_y, show, toggle};
+use umodo_sdk::ui::Ui;
 use umodo_sdk::{Area, Cx};
 
 pub struct Review {
@@ -42,9 +44,9 @@ impl Tracker {
         let (a, b) = p.span(&now);
         let (left, all) = self.m.left(cx, a, b.min(now.at));
         let open: i64 = left.iter().map(|l| l.us).sum();
-        let changed = umodo_kit::strip(ui, &mut p, &[Scale::Day, Scale::Week], &now, &|_| false, |ui| {
+        let changed = strip(ui, &mut p, &[Scale::Day, Scale::Week], &now, &|_| false, |ui| {
             ui.ent(if open == 0 { "check" } else { "hourglass" }, &if open == 0 { "Nothing left".to_string() } else { format!("{} left", duration(open as f64)) });
-            metalcore::show::progress(ui, 1.0 - open as f32 / all.max(1) as f32, 130.0, "", None);
+            show::progress(ui, 1.0 - open as f32 / all.max(1) as f32, 130.0, "", None);
         });
         if changed && let Some(r) = self.review.get_mut(&area) {
             r.period = p;
@@ -109,14 +111,13 @@ impl Tracker {
         if view.1 <= view.0 {
             view = if ends.0 > ends.1 { (wa, wb) } else { (wall(ends.0, &now) - HOUR as f64 / 3.0, wall(ends.1, &now) + HOUR as f64 / 3.0) };
         }
-        let hue = |t: &metalcore::Theme, h: f32| t.hue(h);
         let mut spans = vec![];
         for x in parts.iter().flat_map(|l| l.iter()) {
             if x.long() < ((view.1 - view.0) / 900.0) as i64 {
                 continue;
             }
             let p = x.project.as_deref();
-            spans.push(Span { id: x.from as u64, from: wall(x.from, &now), to: wall(x.to, &now), text: x.name().into(), icon: icon_of(&x.app).into(), color: match p { None => self.theme.c.accent, Some("") => self.theme.c.muted, Some(p) => hue(&self.theme, self.m.hue(p)) }, faint: p.is_some(), about: p.unwrap_or("Nobody has said what it was for").into(), ..Default::default() });
+            spans.push(Span { id: x.from as u64, from: wall(x.from, &now), to: wall(x.to, &now), text: x.name().into(), icon: icon_of(&x.app).into(), color: match p { None => theme().c.accent, Some("") => theme().c.muted, Some(p) => Color::hue(self.m.hue(p)) }, faint: p.is_some(), about: p.unwrap_or("Nobody has said what it was for").into(), ..Default::default() });
         }
         let lanes = [Lane { title: "The day".into(), icon: "calendar".into(), spans, fixed: true, high: 40.0, ..Default::default() }];
         let chosen = left.get(self.review.get(&area).map_or(0, |r| r.active)).map(|l| l.seen.from as u64);
@@ -133,10 +134,10 @@ impl Tracker {
         ui.add_space(6.0);
         if left.is_empty() {
             let some = ends.0 <= ends.1;
-            metalcore::show::nothing(ui, if some { "check" } else { "moon" }, if some { "Nothing left" } else { "Nothing was tracked" }, if some { "All of this time has a project, or doesn't count." } else { "" });
+            show::nothing(ui, if some { "check" } else { "moon" }, if some { "Nothing left" } else { "Nothing was tracked" }, if some { "All of this time has a project, or doesn't count." } else { "" });
             return;
         }
-        ScrollArea::vertical().id_salt("left").auto_shrink(false).show(ui, |ui| {
+        scroll_y(ui, "left", |ui| {
             for (n, l) in left.iter().enumerate().take(60) {
                 self.one_left(ui, cx, area, n, l);
             }
@@ -159,7 +160,7 @@ impl Tracker {
             ui.faint(&format!("{} to {}   {}", hour(wall(s.from, &now), false), hour(wall(s.to, &now), false), duration(l.us as f64)));
         }, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+                ui.gap(3.0, 3.0);
                 for (k, (p, t)) in guesses.iter().enumerate() {
                     let text = if t.is_empty() { p.clone() } else { format!("{p}, {t}") };
                     let mut b = Btn::new(text).icon(self.m.icon(p)).tip("From what the same document, program or time was for before");
@@ -193,6 +194,5 @@ impl Tracker {
         if let Some((p, t)) = take {
             self.take(cx, area, (s.from, s.to), &p, &t);
         }
-        let _ = DAY;
     }
 }

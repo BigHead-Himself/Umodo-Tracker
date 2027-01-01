@@ -2,21 +2,25 @@
 
 use crate::Tracker;
 use crate::model::{How, Seen, icon_of};
-use egui::{ScrollArea, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use metalcore::widgets::graph;
-use metalcore::widgets::lanes::duration;
-use metalcore::widgets::time::add_days;
-use metalcore::{Btn, Choice, Day, Drop, Field, Lane, LaneDid, LaneOver, Lanes, Metal, Span, Tips, icons, nest, pop, th};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-use trakore::{DAY, HOUR, MINUTE, Rec, SECOND};
-use umodo_explore::views::hue_of;
 use umodo_formats::time::Now;
+use umodo_formats::types::record::{DAY, HOUR, MINUTE, Rec, SECOND, known};
 use umodo_formats::types::track::Shape;
-use umodo_kit::past::Track;
-use umodo_kit::{day_of, day_start};
+use umodo_formats::words::day::{MONTHS, add_days, add_months, monday, say};
+use umodo_formats::words::{duration, hour, pretty, short, time_ticks};
+use umodo_sdk::color::{Color, theme};
+use umodo_sdk::emath::{Align2, Rect, pos2, vec2};
+use umodo_sdk::explore::hue_of;
+use umodo_sdk::kit::{Track, day_of, day_start};
+use umodo_sdk::node::{Group, Lane, LaneDid, LaneOver, Span};
+use umodo_sdk::parts::kit::Lanes;
+use umodo_sdk::parts::{Btn, Choice, Day, Drop, Field, Pop, ends, eye, nest, padlock, pop, row, scroll_x, scroll_y, show, toggle};
+use umodo_sdk::ui::{Sense, Stroke, Ui};
 use umodo_sdk::{Area, Cx};
 
+/// How much room the names of the lanes have, at their left or above them.
+const NAMES: f32 = 150.0;
 /// The lane of projects isn't a track: it is made of what the others say.
 pub const PROJECTS: &str = "projects";
 
@@ -61,7 +65,7 @@ pub struct Sight {
     px: f64,
 }
 
-pub use umodo_kit::{real, wall};
+pub use umodo_sdk::kit::{real, wall};
 
 pub fn by_hand(track: &str) -> bool {
     track.split('/').nth(2).is_some_and(|k| k.starts_with("by-hand."))
@@ -159,7 +163,7 @@ impl Sight {
         let (a, b) = match long {
             x if x >= 366 * DAY => (jiff::civil::date(d.year(), 1, 1), jiff::civil::date(d.year() + 1, 1, 1)),
             x if x >= 28 * DAY => (d.first_of_month(), add_days(d.last_of_month(), 1)),
-            x if x >= 7 * DAY => { let m = metalcore::widgets::time::monday(d); (m, add_days(m, 7)) }
+            x if x >= 7 * DAY => { let m = monday(d); (m, add_days(m, 7)) }
             x if x >= DAY => (d, add_days(d, 1)),
             x => return self.go(mid, x),
         };
@@ -171,10 +175,10 @@ impl Sight {
         let (a, b) = (real(self.view.0, now), real(self.view.1, now) - 1);
         let (da, db) = (day_of(a, now), day_of(b, now));
         let today = day_of(now.at, now);
-        let mon = |d: jiff::civil::Date| metalcore::widgets::time::MONTHS[d.month() as usize - 1];
+        let mon = |d: jiff::civil::Date| MONTHS[d.month() as usize - 1];
         if da == db {
-            let day = metalcore::widgets::time::say(da, today);
-            return if self.long() >= 20 * HOUR { day } else { format!("{day}, {} to {}", graph::hour(self.view.0, self.long() < HOUR), graph::hour(self.view.1, self.long() < HOUR)) };
+            let day = say(da, today);
+            return if self.long() >= 20 * HOUR { day } else { format!("{day}, {} to {}", hour(self.view.0, self.long() < HOUR), hour(self.view.1, self.long() < HOUR)) };
         }
         if da.year() == db.year() && da.month() == db.month() {
             if da.day() == 1 && db == da.last_of_month() { format!("{} {}", mon(da), da.year()) } else { format!("{} {} to {}, {}", mon(da), da.day(), db.day(), da.year()) }
@@ -258,7 +262,7 @@ impl Tracker {
             l = melt(l, px, SECOND);
         } else {
             let hand = by_hand(name);
-            let main = trakore::known(&kind).map_or("title", |k| k.main).to_string();
+            let main = known(&kind).map_or("title", |k| k.main).to_string();
             let recs = self.m.past.read(cx, name, from, to);
             let recs = recs.get(name).cloned().unwrap_or_default();
             if shape == Shape::Sample && !hand {
@@ -282,10 +286,10 @@ impl Tracker {
                     curve.push((at, (sum / many) as f32));
                 }
                 if lo <= hi {
-                    lane.title = format!("{}  {}–{}", lane.title, graph::short(lo, 1.0), graph::short(hi, 1.0));
+                    lane.title = format!("{}  {}–{}", lane.title, short(lo, 1.0), short(hi, 1.0));
                 }
                 lane.curve = curve;
-                lane.color = Some(egui::Color32::from_rgb(220, 90, 90)).filter(|_| kind == "body.heart-rate");
+                lane.color = Some(Color::from_rgb(220, 90, 90)).filter(|_| kind == "body.heart-rate");
                 lane.high = 44.0;
                 return lane;
             }
@@ -307,13 +311,12 @@ impl Tracker {
                 l = melt(l, px, gap);
             }
         }
-        let t = &self.theme;
         lane.spans = l
             .into_iter()
             .map(|p| {
                 let id = p.from as u64 * 64 + n as u64;
                 found.insert(id, p.of);
-                Span { id, from: wall(p.from, &now), to: wall(p.to, &now), text: p.text, icon: p.icon, color: t.hue(p.hue), about: p.about, faint: p.faint, ..Default::default() }
+                Span { id, from: wall(p.from, &now), to: wall(p.to, &now), text: p.text, icon: p.icon, color: Color::hue(p.hue), about: p.about, faint: p.faint, ..Default::default() }
             })
             .collect();
         let _ = own;
@@ -355,32 +358,26 @@ impl Tracker {
             s.view = v;
         }
         if s.shown.is_empty() {
-            metalcore::show::nothing(ui, "chart-gantt", "No lanes", "Choose some under Tracks, at the left.");
+            show::nothing(ui, "chart-gantt", "No lanes", "Choose some under Tracks, at the left.");
             return;
         }
         let room = ui.available_size();
         let down = match s.way { Way::Auto => room.x < room.y * 0.85, Way::Sideways => false, Way::Downwards => true };
         let mut view = s.view;
         let mut lanes = std::mem::take(&mut s.built).unwrap_or_default();
-        // Lanes get a little higher where there is room for it.
-        let row = th(ui).row();
-        let high = ((room.y - 40.0) / lanes.1.len().max(1) as f32).clamp(row * 1.3, row * 1.75);
         for (n, l) in lanes.1.iter_mut().enumerate() {
             l.lit = n == s.active;
-            l.high = if l.curve.is_empty() { high } else { high * 1.4 };
         }
         let chosen = s.chosen.as_ref().and_then(|c| lanes.2.iter().find(|(_, x)| x.lane == c.lane && x.from == c.from && !c.range).map(|x| *x.0));
         let range = s.chosen.as_ref().filter(|_| chosen.is_none()).and_then(|c| Some((s.shown.iter().position(|l| *l == c.lane)?, wall(c.from, &now), wall(c.to, &now))));
         let all = (wall(now.at - 366 * DAY, &now), wall(now.at + 30 * DAY, &now));
-        let w = Lanes::new("tracker", &lanes.1, &mut view, all).now(wall(now.at, &now)).head(s.head).chosen(chosen).range(range).edit(0.0).near().down(down).left(150.0);
+        let w = Lanes::new("tracker", &lanes.1, &mut view, all).now(wall(now.at, &now)).head(s.head).chosen(chosen).range(range).edit(0.0).near().fills().down(down).left(NAMES);
         let done = if down {
-            let high = ui.available_height() - 12.0;
-            ScrollArea::horizontal().id_salt("lanes").auto_shrink(false).show(ui, |ui| w.long(high).least(90.0).show(ui)).inner
+            scroll_x(ui, "lanes", |ui| w.long(room.y - 12.0).least(90.0).show(ui))
         } else {
-            ScrollArea::vertical().id_salt("lanes").auto_shrink(false).show(ui, |ui| w.show(ui)).inner
+            scroll_y(ui, "lanes", |ui| w.show(ui))
         };
-        let (a, b) = if down { (done.geo.area.min.y, done.geo.area.max.y) } else { (done.geo.area.min.x, done.geo.area.max.x) };
-        s.px = (view.1 - view.0) / (b - a).max(1.0) as f64;
+        s.px = (view.1 - view.0) / (if down { room.y - 40.0 } else { room.x - NAMES }).max(1.0) as f64;
         s.over = done.over;
         s.built = Some(lanes);
         let moved = view != s.view;
@@ -467,6 +464,7 @@ impl Tracker {
                 s.chosen = None;
             }
             LaneDid::EmptyMenu { lane, .. } => s.active = lane,
+            _ => {}
         }
         ui.ctx().request_repaint();
     }
@@ -523,7 +521,7 @@ impl Tracker {
         let Some(s) = self.lanes.get_mut(&area) else { return };
         let before = s.view;
         let long = s.long();
-        metalcore::row(ui, |ui| {
+        row(ui, |ui| {
             let w = wall(now.at, &now);
             if ui.add(Btn::new(if long >= DAY / 2 { "Today" } else { "Now" }).tip("Go to now").hot("N").on(s.view.0 <= w && w < s.view.1)).clicked() {
                 s.head = w;
@@ -587,17 +585,17 @@ impl Tracker {
         let own = self.m.past.device(cx);
         let Some(s) = self.lanes.get_mut(&area) else { return };
         let mut new = false;
-        metalcore::row(ui, |ui| {
+        row(ui, |ui| {
             let w = ui.available_width() - 104.0;
             Field::new(&mut s.find).icon("search").faint("Search").clear().wide(w).show(ui);
             new = ui.btn("plus", "New lane", "A lane to fill in by hand").clicked();
         });
         let mut groups: Vec<(String, Vec<(String, String, String)>)> = vec![("Projects".into(), vec![(PROJECTS.into(), "Projects".into(), "folder-kanban".into())])];
         for t in all.iter().filter(|t| t.kind != "tracker.project") {
-            let g = if by_hand(&t.name) { "By hand".to_string() } else { match trakore::known(&t.kind).map(|k| k.group) {
+            let g = if by_hand(&t.name) { "By hand".to_string() } else { match known(&t.kind).map(|k| k.group) {
                 Some("Devices") => t.device().to_string(),
                 Some(g) => g.to_string(),
-                None => metalcore::theme::pretty(t.source()),
+                None => pretty(t.source()),
             } };
             let e = (t.name.clone(), t.title.clone(), if t.icon.is_empty() { "activity".into() } else { t.icon.clone() });
             match groups.iter_mut().find(|x| x.0 == g) { Some(x) => x.1.push(e), None => groups.push((g, vec![e])) }
@@ -607,7 +605,7 @@ impl Tracker {
         let mut turn = None;
         let mut lock = None;
         let high = ui.available_height() - 64.0;
-        ScrollArea::vertical().id_salt("tracks").max_height(high.max(60.0)).auto_shrink([false, false]).show(ui, |ui| {
+        ui.group(Group::default().high(high.max(60.0)), |ui| scroll_y(ui, "tracks", |ui| {
             for (g, l) in &groups {
                 let l: Vec<_> = l.iter().filter(|e| find.is_empty() || e.1.to_lowercase().contains(&find)).collect();
                 if l.is_empty() {
@@ -616,19 +614,18 @@ impl Tracker {
                 nest(match g.as_str() { "Projects" => "folder-kanban", "Health" => "heart-pulse", "By hand" => "hand", x if x == own => "monitor", "phone" => "smartphone", _ => "layers" }, g).id(("tracks", g)).show(ui, |ui| {
                     for (name, title, icon) in l {
                         let shown = s.shown.contains(name);
-                        let (clicked, ()) = metalcore::flow::ends(ui, |ui| {
-                            let t = th(ui);
-                            let c = if shown { t.c.text } else { t.c.muted };
-                            let r = metalcore::show::entry(ui, icon, title, t.font(), c);
-                            r.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip(if shown { "Take its lane away" } else { "Show it as a lane" }).clicked()
+                        let (clicked, ()) = ends(ui, |ui| {
+                            let c = if shown { theme().c.text } else { theme().c.muted };
+                            let r = show::entry(ui, icon, title, theme().font(), c);
+                            r.interact(Sense::click()).on_hover_cursor("pointer").tip(if shown { "Take its lane away" } else { "Show it as a lane" }).clicked()
                         }, |ui| {
                             let mut seen = shown;
-                            if metalcore::button::eye(ui, &mut seen, "Whether it has a lane here").clicked() {
+                            if eye(ui, &mut seen, "Whether it has a lane here").clicked() {
                                 turn = Some(name.clone());
                             }
                             if by_hand(name) {
                                 let mut locked = self.locked.contains(name);
-                                if metalcore::button::padlock(ui, &mut locked, "Locked, nothing in it can be changed").clicked() {
+                                if padlock(ui, &mut locked, "Locked, nothing in it can be changed").clicked() {
                                     lock = Some(name.clone());
                                 }
                             }
@@ -639,7 +636,7 @@ impl Tracker {
                     }
                 });
             }
-        });
+        }));
         if let Some(name) = turn {
             match s.shown.iter().position(|x| *x == name) { Some(n) => { s.shown.remove(n); } None => s.shown.push(name) }
             cx.changed(area);
@@ -654,7 +651,7 @@ impl Tracker {
         }
         let paused = self.paused.is_some();
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+            ui.gap(3.0, 3.0);
             let b = Btn::new(if paused { "Tracking is paused" } else { "Pause tracking" }).icon(if paused { "circle-play" } else { "pause" }).on(paused).tip(if paused { "Go on noting down what happens" } else { "Nothing is noted down until you turn it on again" }).hot("Ctrl+Alt+P");
             if ui.add(b).clicked() {
                 self.pause(cx);
@@ -669,15 +666,15 @@ impl Tracker {
     pub fn new_lane_pop(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {
         let Some((title, shape)) = &mut self.new_lane else { return };
         let known = !title.trim().is_empty();
-        let p = metalcore::Pop::long("new-lane", "plus", "New lane").wide(340.0).confirm(Some("Make it")).can(known).show(ui.ctx(), |ui| {
+        let p = Pop::long("new-lane", "plus", "New lane").wide(340.0).confirm(Some("Make it")).can(known).show(ui.ctx(), |ui| {
             ui.head("", "How is it called");
             let r = Field::new(title).faint("How did I sleep").wide(ui.available_width()).focus(true).show(ui);
             ui.head("", "What is it made of");
-            metalcore::toggle::radios(ui, shape, &[(0, "Stretches of time: drag over the lane"), (1, "Moments: click it twice")]);
+            toggle::radios(ui, shape, &[(0, "Stretches of time: drag over the lane"), (1, "Moments: click it twice")]);
             r.entered && known
         });
         let (title, shape) = (title.trim().to_string(), *shape);
-        if matches!(p.ended, Some(metalcore::pop::Ended::Done)) || p.inner {
+        if matches!(p.ended, Some(pop::Ended::Done)) || p.inner {
             self.new_lane = None;
             let mut slug: String = title.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
             while slug.contains("--") {
@@ -703,7 +700,7 @@ impl Tracker {
 
     pub fn overview(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {
         let now = cx.now();
-        let t = th(ui);
+        let t = theme();
         let Some(s) = self.lanes.get_mut(&area) else { return };
         let long = s.view.1 - s.view.0;
         // Ten times as much, in whole steps, so that it stands still while the mark moves.
@@ -712,9 +709,10 @@ impl Tracker {
         let mid = (((s.view.0 + s.view.1) / 2.0) / step).round() * step;
         let (a, b) = (mid - wide / 2.0, mid + wide / 2.0);
         let hours = self.m.past.hours(cx, "app.focus", real(a, &now).div_euclid(HOUR) * HOUR, real(b, &now));
-        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), (ui.available_height() - 4.0).max(36.0)), Sense::click_and_drag());
-        let p = ui.painter_at(r);
-        p.rect_filled(r, t.round(), t.c.inset);
+        let room = ui.available_size();
+        let (r, resp) = ui.allocate_exact_size(vec2(room.x, (room.y - 4.0).max(36.0)), Sense::click_and_drag());
+        let p = ui.painter();
+        p.rect_filled(r, 5.0, t.c.inset);
         let x = |w: f64| r.min.x + ((w - a) / (b - a)) as f32 * r.width();
         let n = ((b - a) / HOUR as f64).min((r.width() / 5.0) as f64).max(1.0) as usize;
         let mut bars = vec![0.0f64; n];
@@ -728,21 +726,20 @@ impl Tracker {
         let w = r.width() / n as f32;
         for (k, v) in bars.iter().enumerate().filter(|b| *b.1 > 0.0) {
             let h = (*v / most) as f32 * (r.height() - 18.0);
-            p.rect_filled(egui::Rect::from_min_max(pos2(r.min.x + k as f32 * w + 0.5, r.max.y - 2.0 - h), pos2(r.min.x + (k + 1) as f32 * w - 0.5, r.max.y - 2.0)), 1.0, t.c.progress);
+            p.rect_filled(Rect::from_min_max(pos2(r.min.x + k as f32 * w + 0.5, r.max.y - 2.0 - h), pos2(r.min.x + (k + 1) as f32 * w - 0.5, r.max.y - 2.0)), 1.0, t.c.progress);
         }
-        for m in graph::time_ticks(a, b, r.width(), 80.0) {
-            p.vline(x(m.at), r.min.y..=r.min.y + 5.0, Stroke::new(1.0, t.c.border_strong));
-            p.text(pos2(x(m.at) + 3.0, r.min.y + 1.0), egui::Align2::LEFT_TOP, &m.text, t.small(), if m.strong { t.c.text } else { t.c.muted });
+        for m in time_ticks(a, b, r.width(), 80.0) {
+            p.line_segment([pos2(x(m.at), r.min.y), pos2(x(m.at), r.min.y + 5.0)], Stroke::new(1.0, t.c.border_strong));
+            p.text(pos2(x(m.at) + 3.0, r.min.y + 1.0), Align2::LEFT_TOP, &m.text, t.small(), if m.strong { t.c.text } else { t.c.muted });
         }
-        let mark = egui::Rect::from_min_max(pos2(x(s.view.0), r.min.y + 1.0), pos2(x(s.view.1).max(x(s.view.0) + 4.0), r.max.y - 1.0));
-        p.rect(mark, 3.0, t.c.accent.gamma_multiply(0.18), Stroke::new(1.5, t.c.accent), StrokeKind::Inside);
+        let mark = Rect::from_min_max(pos2(x(s.view.0), r.min.y + 1.0), pos2(x(s.view.1).max(x(s.view.0) + 4.0), r.max.y - 1.0));
+        p.rect(mark, 3.0, t.c.accent.gamma_multiply(0.18), Stroke::new(1.5, t.c.accent));
         if (resp.dragged() || resp.clicked()) && let Some(m) = resp.interact_pointer_pos() {
             let at = a + ((m.x - r.min.x) / r.width()) as f64 * (b - a);
             s.view = (at - long / 2.0, at + long / 2.0);
             cx.changed(area);
         }
-        resp.on_hover_cursor(egui::CursorIcon::Grab).tip("How much happened. Drag the mark to go somewhere else");
-        let _ = icons::names;
+        resp.on_hover_cursor("grab").tip("How much happened. Drag the mark to go somewhere else");
     }
 }
 
@@ -751,7 +748,7 @@ pub fn step(s: &mut Sight, by: f64, now: &Now) {
     let long = s.long();
     if long >= 28 * DAY {
         let d = day_of(real((s.view.0 + s.view.1) / 2.0, now), now);
-        let d = metalcore::widgets::time::add_months(d, by as i64 * if long > 200 * DAY { 12 } else { 1 });
+        let d = add_months(d, by as i64 * if long > 200 * DAY { 12 } else { 1 });
         s.head = wall(day_start(d, now), now);
         s.go(s.head, long);
         s.scale(if long > 200 * DAY { 366 * DAY } else { 31 * DAY }, now);

@@ -3,17 +3,17 @@
 use crate::Tracker;
 use crate::editor::{For, Pick};
 use crate::model::{Given, How, Seen, icon_of, rule_of};
-use egui::Ui;
-use metalcore::Metal;
-use metalcore::widgets::lanes::duration;
 use serde_json::{Value, json};
-use trakore::{DAY, SECOND};
-use umodo_explore::views::hue_of;
-use umodo_explore::{Action, Did, Explorer, InfoKind, Item, Kind, Listed, Saved, Shown};
 use umodo_formats::time::utc_text;
 use umodo_formats::types::info::ViewKind;
-use umodo_kit::{Period, Scale, Timed};
-use umodo_sdk::{Area, Cx, How as Where, View};
+use umodo_formats::types::record::{DAY, SECOND};
+use umodo_formats::words::{duration, moment};
+use umodo_sdk::explore::{Action, Did, Explorer, InfoKind, Item, Kind, Listed, Saved, Shown, Timed, hue_of};
+use umodo_sdk::kit::{Period, Scale};
+use umodo_sdk::parts::show;
+use umodo_sdk::run::View;
+use umodo_sdk::ui::Ui;
+use umodo_sdk::{Area, Cx, How as Where};
 
 fn list() -> Listed {
     let time = |n: &str, t: &str| InfoKind::new(n, t, "clock", Shown::Time);
@@ -37,9 +37,8 @@ fn list() -> Listed {
 }
 
 pub fn explores() -> Timed {
-    Timed::new(&["explore"], vec![("Today", Scale::Day), ("Projects", Scale::Week), ("Year", Scale::Year)], list, |_, l, shelf, pics| {
-        let mut e = Explorer::new(Box::new(l), shelf, pics);
-        e.nothing = ("Nothing was tracked then".into(), "Choose another period above.".into());
+    Timed::new(&["explore"], vec![("Today", Scale::Day), ("Projects", Scale::Week), ("Year", Scale::Year)], seeks(), list, |_, l| {
+        let mut e = Explorer::new(l).nothing("Nothing was tracked then", "Choose another period above.");
         e.actions = vec![Action::new("show", "chart-gantt", "Show it in Lanes", ""), Action::new("attribute", "folder-kanban", "Attribute to a project", "P"), Action::new("make-rule", "funnel", "Make a rule of it", "")];
         e
     })
@@ -124,21 +123,20 @@ impl Tracker {
         let now = cx.now();
         let mark = self.m.mark();
         // The list needs the model, and the model is part of this.
-        let mut ex = std::mem::replace(&mut self.ex, Timed::new(&[], vec![], list, |_, l, s, p| Explorer::new(Box::new(l), s, p)));
+        let mut ex = std::mem::replace(&mut self.ex, Timed::new(&[], vec![], vec![], list, |_, l| Explorer::new(l)));
         ex.fill(a, mark, |p| self.results(cx, p));
         if self.m.more {
             ui.ctx().request_repaint();
         }
         match v.section() {
-            "period" => ex.strip(ui, cx, a, &Scale::ALL, &now, &|_| false, |_| {}),
+            "period" => ex.strip(ui, a, &Scale::ALL, &now, &|_| false, |_| {}),
             "span" => {
-                let i = ex.ex.active(Some(a)).cloned();
+                let i = ex.ex.active(Some(a));
                 match i.as_ref().and_then(|i| Some((read_id(&i.id)?, i))) {
-                    None => metalcore::show::nothing(ui, "mouse-pointer-click", "Nothing is selected", "Click a result to say what that time was for."),
+                    None => show::nothing(ui, "mouse-pointer-click", "Nothing is selected", "Click a result to say what that time was for."),
                     Some(((from, to), i)) => {
-                        let t = metalcore::th(ui);
-                        metalcore::show::entry(ui, &i.icon, &i.title, t.strong(), t.c.text_strong);
-                        ui.faint(&format!("{}, {}", metalcore::graph::moment(crate::lanes::wall(from, &now)), duration((to - from) as f64)));
+                        ui.strong_ent(&i.icon, &i.title);
+                        ui.faint(&format!("{}, {}", moment(crate::lanes::wall(from, &now)), duration((to - from) as f64)));
                         if to - from >= DAY || ex.period(a).is_some_and(|p| p.scale == Scale::Year) {
                             ui.md("This is the sum of a day. Choose a shorter period to say what a part of it was for.");
                         } else {
@@ -153,7 +151,7 @@ impl Tracker {
                 }
             }
             _ => {
-                ex.ex.view(ui, cx, v);
+                ex.ex.view(ui, v);
             }
         }
         self.ex = ex;
@@ -172,7 +170,7 @@ impl Tracker {
     }
 
     pub fn explored(&mut self, cx: &mut Cx) {
-        for (area, d) in self.ex.ex.did(cx) {
+        for (area, d) in self.ex.ex.did() {
             match d {
                 Did::Open(i, _) => self.show_in_lanes(cx, area, &i),
                 Did::Act(n, l) => match n.as_str() {

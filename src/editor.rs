@@ -3,12 +3,13 @@
 use crate::Tracker;
 use crate::lanes::{Chosen, by_hand, real};
 use crate::model::{At, Given, How, Rule, icon_of, rule_of};
-use egui::Ui;
-use metalcore::widgets::lanes::duration;
-use metalcore::{Btn, Choice, Drop, Field, Metal, Setv, Tags, TimeBox, pop, th, toggle};
 use serde_json::{Value, json};
-use trakore::Rec;
-use umodo_kit::{Head, at_day, day_of, ms_of_day, stack};
+use umodo_formats::types::record::{DAY, Rec};
+use umodo_formats::words::{duration, moment};
+use umodo_sdk::kit::{at_day, day_of, ms_of_day};
+use umodo_sdk::parts::kit::{Head, open_block, stack};
+use umodo_sdk::parts::{Btn, Choice, Drop, Field, Pop, Setv, Tags, TimeBox, pop, row, show, toggle};
+use umodo_sdk::ui::Ui;
 use umodo_sdk::{Area, Cx, Say};
 
 /// Somebody is looking for a project by typing.
@@ -87,11 +88,10 @@ impl Tracker {
 
     pub fn span_editor(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {
         let Some((mut c, mut g)) = self.active(cx, area) else {
-            metalcore::show::nothing(ui, "mouse-pointer-click", "Nothing is selected", "Click a span, or drag over a stretch of time to say what it was for.");
+            show::nothing(ui, "mouse-pointer-click", "Nothing is selected", "Click a span, or drag over a stretch of time to say what it was for.");
             return;
         };
         let now = cx.now();
-        let t = th(ui);
         let hand = c.rec.is_some() && by_hand(&c.lane);
         let locked = self.locked.contains(&c.lane);
         // Every span has fields of its own, so that none shows what was typed for another.
@@ -115,7 +115,7 @@ impl Tracker {
                     None if c.range => ("text-select".into(), "A stretch of time".into(), String::new()),
                     None => ("activity".into(), c.rec.as_ref().and_then(|r| r.v["title"].as_str().or(r.v.as_str())).unwrap_or("").to_string(), String::new()),
                 };
-                metalcore::show::entry(ui, &icon, &name, t.strong(), t.c.text_strong);
+                ui.strong_ent(&icon, &name);
                 if !app.is_empty() && app != name {
                     ui.faint(&app);
                 }
@@ -125,7 +125,7 @@ impl Tracker {
             let (mut a, mut b) = (ms_of_day(c.from, &now), ms_of_day(c.to, &now));
             let free = (hand && !locked) || c.range;
             let mut moved = false;
-            metalcore::row(ui, |ui| {
+            row(ui, |ui| {
                 ui.faint("From");
                 ui.only_if(free, |ui| moved |= TimeBox::new(&mut a).seconds().tip(if free { "When it began" } else { "It was tracked, so it can't be changed" }).show(ui).changed());
                 if c.to > c.from {
@@ -156,7 +156,7 @@ impl Tracker {
             }
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
+                ui.gap(3.0, 3.0);
                 if c.seen.as_ref().is_some_and(|s| !s.app.is_empty()) && ui.btn("funnel", "Make a rule of it", "All time like this goes to the same project from now on").clicked() {
                     self.command(cx, Some(area), "make-rule");
                 }
@@ -222,7 +222,7 @@ impl Tracker {
             }
         }
         Tags { faint: "Tags", known: &[], hue: Some(200.0) }.show(ui, &mut g.tags);
-        metalcore::row(ui, |ui| {
+        row(ui, |ui| {
             ui.faint("Rating");
             toggle::rate(ui, &mut g.rating, 5);
         });
@@ -271,7 +271,7 @@ impl Tracker {
         let app = c.seen.as_ref().map_or(String::new(), |s| s.app.clone());
         let now = cx.now();
         let (a, b) = self.lanes.get(&area).map_or((c.from, c.to), |s| (real(s.view.0, &now), real(s.view.1, &now)));
-        let (title, text) = if all { (format!("Forget everything from {app}?"), format!("trakore deletes what it noted down about {app} between {} and {}. It can't be taken back.", metalcore::graph::moment(crate::lanes::wall(a, &now)), metalcore::graph::moment(crate::lanes::wall(b, &now)))) } else { ("Forget this span?".to_string(), "trakore deletes it. It can't be taken back.".to_string()) };
+        let (title, text) = if all { (format!("Forget everything from {app}?"), format!("trakore deletes what it noted down about {app} between {} and {}. It can't be taken back.", moment(crate::lanes::wall(a, &now)), moment(crate::lanes::wall(b, &now)))) } else { ("Forget this span?".to_string(), "trakore deletes it. It can't be taken back.".to_string()) };
         match pop::confirm(ui.ctx(), "forget", &title, &text, "Forget") {
             Some(true) => {
                 self.forget = None;
@@ -303,13 +303,13 @@ impl Tracker {
 
     pub fn rules_panel(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {
         let now = cx.now();
-        let (a, b) = self.lanes.get(&area).map_or((now.at - trakore::DAY, now.at), |s| (real(s.view.0, &now), real(s.view.1, &now)));
+        let (a, b) = self.lanes.get(&area).map_or((now.at - DAY, now.at), |s| (real(s.view.0, &now), real(s.view.1, &now)));
         // For a whole year, counting would hold everything up.
-        let times = if b - a <= 63 * trakore::DAY { self.m.per_rule(cx, a, b) } else { vec![] };
+        let times = if b - a <= 63 * DAY { self.m.per_rule(cx, a, b) } else { vec![] };
         let projects = self.m.projects(cx);
         let mut l = self.m.rules.clone();
         if let Some(n) = self.open_rule.take() {
-            metalcore::widgets::nest::set_open(ui, ("rules", n), true);
+            open_block(ui, "rules", n);
         }
         if l.is_empty() {
             ui.md("Rules say what time was for: all time in a folder belongs to a project, for example. They are tried from top to bottom, and the first one that fits counts. What you say by hand stays.");
@@ -370,8 +370,8 @@ impl Tracker {
         let words: Vec<String> = p.text.to_lowercase().split_whitespace().map(String::from).collect();
         let l: Vec<(String, String)> = all.into_iter().filter(|(a, b)| { let s = format!("{a} {b}").to_lowercase(); words.iter().all(|w| s.contains(w)) }).take(9).collect();
         let mut done: Option<(String, String)> = None;
-        let shown = metalcore::Pop::quick("pick-project").wide(300.0).show(ui.ctx(), |ui| {
-            let (up, down) = ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)));
+        let shown = Pop::quick("pick-project").wide(300.0).show(ui.ctx(), |ui| {
+            let (up, down) = (ui.key("ArrowUp"), ui.key("ArrowDown"));
             p.hot = (p.hot + usize::from(down)).saturating_sub(usize::from(up)).min(l.len().saturating_sub(1));
             let r = Field::new(&mut p.text).icon("search").faint("Project or task").wide(ui.available_width()).focus(true).show(ui);
             if r.changed() {

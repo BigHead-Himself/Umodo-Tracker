@@ -10,13 +10,15 @@ use crate::editor::{For, Pick};
 use crate::lanes::{Chosen, SCALES, Sight, by_hand, step, usual, wall};
 use crate::model::{Given, Model};
 use crate::review::Review;
-use egui::Ui;
-use metalcore::{LaneOver, Metal, Theme, th};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-use trakore::{HOUR, MINUTE};
-use umodo_kit::{Scale, Timed, day_of};
-use umodo_sdk::{App, Area, AreaKind, Command, Context, Cx, Division, Edge, Manifest, Panel, Run, Section, View};
+use umodo_formats::types::record::{HOUR, MINUTE};
+use umodo_sdk::explore::Timed;
+use umodo_sdk::kit::{Period, Scale, day_of};
+use umodo_sdk::node::LaneOver;
+use umodo_sdk::run::{App, View};
+use umodo_sdk::ui::Ui;
+use umodo_sdk::{Area, AreaKind, Command, Context, Cx, Division, Edge, Manifest, Panel, Run, Section};
 
 pub struct Tracker {
     pub m: Model,
@@ -36,7 +38,6 @@ pub struct Tracker {
     new_lane: Option<(String, usize)>,
     open_rule: Option<usize>,
     menu: Option<LaneOver>,
-    theme: Theme,
     /// Minutes that no rule attributed today, and when that was counted.
     left: (i64, u64, i64),
 }
@@ -57,7 +58,6 @@ pub fn app() -> Box<dyn App> {
         new_lane: None,
         open_rule: None,
         menu: None,
-        theme: Theme::default(),
         left: (0, 0, 0),
     })
 }
@@ -207,8 +207,7 @@ impl Sight {
 
 impl App for Tracker {
     fn manifest(&self) -> Manifest {
-        let mut sections = umodo_explore::sections();
-        sections.extend([
+        let sections = vec![
             Section::new("period", "Period", "calendar-days", "Which stretch of time is in sight").bare(),
             Section::new("lanes-period", "Period", "calendar-days", "Which stretch of time is in sight, and which way it runs").bare(),
             Section::new("review-period", "Period", "calendar-days", "Which day is reviewed, and how much of it is left").bare(),
@@ -216,12 +215,12 @@ impl App for Tracker {
             Section::new("span", "Span Editor", "pencil", "What the selected time was for").fills(),
             Section::new("rules", "Rules", "funnel", "Which time belongs to which project by itself").fills(),
             Section::new("overview", "Overview", "chart-column", "How much happened around what is in sight").bare(),
-        ]);
-        let mut explore = umodo_explore::area("explore", "Explore", "search", "What was in front, searched and shown in many ways", &[], &["span"]).up();
+        ];
+        let mut explore = umodo_sdk::explore::area("explore", "Explore", "search", "What was in front, searched and shown in many ways", &[], &["span"]).up();
         if let Some(p) = explore.panels.iter_mut().find(|p| p.edge == Edge::Top) {
             p.divisions.push(Division::bar("period"));
         }
-        let mut cmds = umodo_explore::commands(&["explore"]);
+        let mut cmds = vec![];
         let c = |name: &str, title: &str, icon: &str, keys: &[&str], area: &str| Command::new(name, title, icon, keys).area(area).group("Time");
         for area in ["lanes", "review"] {
             cmds.extend([
@@ -254,13 +253,12 @@ impl App for Tracker {
         cmds.push(c("no-count", "It doesn't count", "x", &["X"], "review"));
         cmds.push(Command::new("pause", "Pause tracking", "pause", &["Ctrl+Alt+P"]).group("Time").about("Nothing is noted down until you turn it on again"));
         cmds.push(Command::new("undo", "Take the last change back", "undo-2", &["Ctrl+Z"]).group("Edit"));
-        let mut contexts = umodo_explore::contexts();
-        contexts.extend([
+        let contexts = vec![
             Context::new("tracker:over/span", "Over a span", "The pointer is over a span of a lane. Also: end, moment, lane, ruler, nothing"),
             Context::new("tracker:by-hand", "A lane by hand", "The active lane is filled in by hand, so spans can be made and dragged"),
             Context::new("tracker:left", "Time is left", "No rule attributed all of today. Its value is how many minutes"),
             Context::new("tracker:paused", "Tracking is paused", "Nothing is noted down"),
-        ]);
+        ];
         Manifest {
             areas: vec![
                 explore,
@@ -282,8 +280,6 @@ impl App for Tracker {
     }
 
     fn start(&mut self, cx: &mut Cx) {
-        let folder = cx.call("folder", json!({"of": "stuff"})).ok().and_then(|v| v.as_str().map(|s| std::path::Path::new(s).join("assets/seeks/tracker")));
-        self.ex.ex.shelve(folder.as_deref(), explore::seeks());
         self.event(cx, "settings", &Value::Null);
         self.paused = cx.call("track.paused", Value::Null).ok().and_then(|v| v.as_i64());
     }
@@ -312,7 +308,7 @@ impl App for Tracker {
                 self.last = Some(a);
             }
             "review" => { self.review.insert(a, Review::new(state, cx)); }
-            _ => self.ex.open(a, kind, state, day_of(now.at, &now)),
+            _ => self.ex.open(cx, a, kind, state, day_of(now.at, &now)),
         }
     }
 
@@ -333,7 +329,7 @@ impl App for Tracker {
         let now = cx.now();
         // Counted again when something has changed, but not all the time.
         if self.left.2 != now.at / MINUTE || self.left.1 >> 40 != self.m.mark() >> 40 {
-            let d = umodo_kit::Period::new(Scale::Day, day_of(now.at, &now)).span(&now);
+            let d = Period::new(Scale::Day, day_of(now.at, &now)).span(&now);
             let l = self.m.left(cx, d.0, now.at).0;
             self.left = (l.iter().map(|l| l.us).sum::<i64>() / MINUTE, self.m.mark(), now.at / MINUTE);
         }
@@ -358,7 +354,6 @@ impl App for Tracker {
     }
 
     fn view(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {
-        self.theme = (*th(ui)).clone();
         let a = v.area;
         if v.focus || self.at.is_none() {
             self.at = Some(a);
@@ -404,11 +399,8 @@ impl App for Tracker {
                     cx.toast("undo-2", "There is nothing to take back");
                 }
             }
-            x if x.starts_with("item-") || x.starts_with("rate-") || x.starts_with("more-") || r.area.is_some_and(|a| self.ex.has(a)) && x != "pause" => {
-                let yes = self.ex.ex.run(cx, r);
-                self.explored(cx);
-                return yes;
-            }
+            // What belongs to results is the core's matter.
+            x if x.starts_with("item-") || x.starts_with("rate-") || x.starts_with("more-") || r.area.is_some_and(|a| self.ex.has(a)) && x != "pause" => return false,
             x => self.command(cx, r.area, x),
         }
         true

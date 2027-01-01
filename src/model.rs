@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::rc::Rc;
-use trakore::{DAY, MINUTE, Rec};
 use umodo_formats::time::Now;
-use umodo_kit::{Items, Past, day_of, day_start};
+use umodo_formats::types::record::{DAY, MINUTE, Rec};
 use umodo_sdk::Cx;
+use umodo_sdk::kit::{Items, Past, day_of, day_start};
 
 /// What a rule looks at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -404,7 +404,7 @@ impl Model {
         self.items.named("project", project).map(|p| p.text("icon").to_string()).filter(|i| !i.is_empty()).unwrap_or(if project.is_empty() { "circle-slash".into() } else { "folder-kanban".into() })
     }
     pub fn hue(&self, project: &str) -> f32 {
-        self.items.named("project", project).and_then(|p| p.number("hue")).map_or_else(|| umodo_explore::views::hue_of(project), |h| h as f32)
+        self.items.named("project", project).and_then(|p| p.number("hue")).map_or_else(|| umodo_sdk::explore::hue_of(project), |h| h as f32)
     }
 
     /// Says what a time was for. What was said about parts of it before is cut or replaced.
@@ -529,7 +529,7 @@ pub struct Left {
 
 /// What a stretch is known by, and how much that says.
 fn keys(x: &Seen, now: &Now) -> Vec<(String, f64)> {
-    let mut l = vec![(format!("app:{}", x.app), 2.0), (format!("hour:{}", umodo_kit::ms_of_day(x.from, now) / 3_600_000), 1.0)];
+    let mut l = vec![(format!("app:{}", x.app), 2.0), (format!("hour:{}", umodo_sdk::kit::ms_of_day(x.from, now) / 3_600_000), 1.0)];
     if !x.document.is_empty() {
         l.push((format!("document:{}", x.document), 8.0));
         l.push((format!("folder:{}", x.document.rsplit_once('/').map_or("", |p| p.0)), 3.0));
