@@ -13,7 +13,7 @@ use crate::review::Review;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use umodo_formats::types::record::HOUR;
-use umodo_sdk::explore::Timed;
+use umodo_sdk::explore::{Bring, Did, Timed};
 use umodo_sdk::kit::day_of;
 use umodo_sdk::node::LaneOver;
 use umodo_sdk::run::{App, View};
@@ -271,6 +271,7 @@ impl App for Tracker {
             sections,
             commands: cmds,
             contexts,
+            types: vec![explore::activities()],
             tips: vec!["Hold Alt and turn the wheel to look closer at the moment under the mouse.".into(), "Drag over any lane to say what that time was for.".into(), "Rules are tried from top to bottom. What you say by hand always stays.".into()],
             ..Manifest::new("tracker", "Tracker", "chart-gantt", 205.0, "What you did, when, and what it was for")
         }
@@ -305,7 +306,7 @@ impl App for Tracker {
                 self.last = Some(a);
             }
             "review" => { self.review.insert(a, Review::new(state, cx)); }
-            _ => self.ex.open(cx, a, kind, state, day_of(now.at, &now)),
+            _ => drop(self.ex.open(cx, a, kind, state)),
         }
     }
 
@@ -316,7 +317,7 @@ impl App for Tracker {
     }
 
     fn save(&self, a: Area) -> Value {
-        self.lanes.get(&a).map(Sight::save).or(self.review.get(&a).map(Review::save)).unwrap_or_else(|| self.ex.save(a))
+        self.lanes.get(&a).map(Sight::save).or(self.review.get(&a).map(Review::save)).unwrap_or_default()
     }
 
     /// How much of today has no project yet: the core adds it up, as long as it knows what the rules are.
@@ -324,6 +325,16 @@ impl App for Tracker {
         let without = self.m.rules.iter().filter(|r| r.on.0).map(|r| Fits::new(r.at, &r.has)).collect();
         let left = Limit { context: "tracker:left".into(), track: "app.focus".into(), minutes: 1.0, without, said: Some(("tracker.project".into(), "project".into())), shortest: 20.0, ..Default::default() };
         Some(Meanwhile { limits: vec![left], ..Default::default() })
+    }
+
+    fn bring(&mut self, cx: &mut Cx, b: &mut Bring) {
+        self.m.items.keep(cx);
+        self.m.budget = 1;
+        self.bring_activities(cx, b);
+    }
+
+    fn did(&mut self, cx: &mut Cx, what: Did) {
+        self.done(cx, None, what);
     }
 
     fn tick(&mut self, cx: &mut Cx) {

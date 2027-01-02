@@ -69,4 +69,10 @@ fn time_is_attributed() {
     until(&mut q, "the seeks are there", |q| q.says("Projects") && q.says("Apps and Sites"));
     q.click("Projects");
     until(&mut q, "projects are in the legend", |q| q.says("Harbor Lights"));
+
+    // Whoever searches for activities finds the same ones, and over a long time what each day adds up to.
+    let mut q = w.window("explorer", "contents", json!({"seek": {}, "find": "@activity when:this-week app:blender"}));
+    until(&mut q, "what was done in Blender", |q| q.says("lighthouse.blend") && !q.says("titles.aep"));
+    q.hot("Ctrl+F").hot("Ctrl+A").write("@activity when:this-year project:harbor duration:>1h");
+    until(&mut q, "the sums of its days", |q| q.says("Blender") && !q.says("lighthouse.blend"));
 }
