@@ -48,11 +48,19 @@ fn time_is_attributed() {
     q.size(1300.0, 800.0);
     until(&mut q, "something is left", |q| q.stage.texts.iter().any(|t| t.0.ends_with(" left")));
     let left = |q: &umodo_try::Quiet| q.stage.texts.iter().find(|t| t.0.ends_with(" left")).map(|t| t.0.clone());
+    // The core adds up the same, whether Tracker runs or not.
+    let minutes = |q: &umodo_try::Quiet| {
+        let t = left(q).unwrap();
+        let w: Vec<&str> = t.split(' ').collect();
+        w.chunks(2).map(|c| match c { [n, "h"] => 60 * n.parse::<i64>().unwrap(), [n, "min"] => n.parse().unwrap(), _ => 0 }).sum::<i64>()
+    };
+    until(&mut q, "the core says it too", |q| { w.core.look_after_apps(); w.held("tracker:left") == [format!("tracker:left/{}", minutes(q))] });
     let n = records(&w, "tracker.project").len();
     let many = left(&q);
     run(&mut q, "tracker", "no-count", json!({}));
     until(&mut q, "it doesn't count", |_| records(&w, "tracker.project").len() > n);
     until(&mut q, "it is gone from the list", |q| left(q) != many);
+    until(&mut q, "and the core counts again", |q| { w.core.look_after_apps(); w.held("tracker:left") == [format!("tracker:left/{}", minutes(q))] });
     assert!(records(&w, "tracker.project").iter().any(|r| r["v"]["project"] == ""));
 
     // The week as bars, one color for each project.

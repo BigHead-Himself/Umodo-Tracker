@@ -12,13 +12,14 @@ use crate::model::{Given, Model};
 use crate::review::Review;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-use umodo_formats::types::record::{HOUR, MINUTE};
+use umodo_formats::types::record::HOUR;
 use umodo_sdk::explore::Timed;
-use umodo_sdk::kit::{Period, Scale, day_of};
+use umodo_sdk::kit::day_of;
 use umodo_sdk::node::LaneOver;
 use umodo_sdk::run::{App, View};
 use umodo_sdk::ui::Ui;
-use umodo_sdk::{Area, AreaKind, Command, Context, Cx, Division, Edge, Manifest, Panel, Run, Section};
+use umodo_sdk::meanwhile::Fits;
+use umodo_sdk::{Area, AreaKind, Command, Context, Cx, Division, Edge, Limit, Manifest, Meanwhile, Panel, Run, Section};
 
 pub struct Tracker {
     pub m: Model,
@@ -38,8 +39,6 @@ pub struct Tracker {
     new_lane: Option<(String, usize)>,
     open_rule: Option<usize>,
     menu: Option<LaneOver>,
-    /// Minutes that no rule attributed today, and when that was counted.
-    left: (i64, u64, i64),
 }
 
 pub fn app() -> Box<dyn App> {
@@ -58,7 +57,6 @@ pub fn app() -> Box<dyn App> {
         new_lane: None,
         open_rule: None,
         menu: None,
-        left: (0, 0, 0),
     })
 }
 
@@ -274,7 +272,6 @@ impl App for Tracker {
             commands: cmds,
             contexts,
             tips: vec!["Hold Alt and turn the wheel to look closer at the moment under the mouse.".into(), "Drag over any lane to say what that time was for.".into(), "Rules are tried from top to bottom. What you say by hand always stays.".into()],
-            awake: true,
             ..Manifest::new("tracker", "Tracker", "chart-gantt", 205.0, "What you did, when, and what it was for")
         }
     }
@@ -322,24 +319,11 @@ impl App for Tracker {
         self.lanes.get(&a).map(Sight::save).or(self.review.get(&a).map(Review::save)).unwrap_or_else(|| self.ex.save(a))
     }
 
-    /// How much of today has no project yet, and whether anything is noted down.
-    fn beat(&mut self, cx: &mut Cx) -> Option<f64> {
-        self.m.items.keep(cx);
-        self.m.budget = 1;
-        let now = cx.now();
-        // Counted again when something has changed, but not all the time.
-        if self.left.2 != now.at / MINUTE || self.left.1 >> 40 != self.m.mark() >> 40 {
-            let d = Period::new(Scale::Day, day_of(now.at, &now)).span(&now);
-            let l = self.m.left(cx, d.0, now.at).0;
-            self.left = (l.iter().map(|l| l.us).sum::<i64>() / MINUTE, self.m.mark(), now.at / MINUTE);
-        }
-        if self.left.0 > 0 {
-            cx.context(&format!("tracker:left/{}", self.left.0));
-        }
-        if self.paused.is_some() {
-            cx.context("tracker:paused");
-        }
-        Some(300.0)
+    /// How much of today has no project yet: the core adds it up, as long as it knows what the rules are.
+    fn meanwhile(&mut self, _: &mut Cx) -> Option<Meanwhile> {
+        let without = self.m.rules.iter().filter(|r| r.on.0).map(|r| Fits::new(r.at, &r.has)).collect();
+        let left = Limit { context: "tracker:left".into(), track: "app.focus".into(), minutes: 1.0, without, said: Some(("tracker.project".into(), "project".into())), shortest: 20.0, ..Default::default() };
+        Some(Meanwhile { limits: vec![left], ..Default::default() })
     }
 
     fn tick(&mut self, cx: &mut Cx) {

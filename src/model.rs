@@ -9,25 +9,7 @@ use umodo_formats::time::Now;
 use umodo_formats::types::record::{DAY, MINUTE, Rec};
 use umodo_sdk::Cx;
 use umodo_sdk::kit::{Items, Past, day_of, day_start};
-
-/// What a rule looks at.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum At {
-    #[default]
-    App,
-    Title,
-    Site,
-    Document,
-    Folder,
-}
-
-impl At {
-    pub const ALL: [At; 5] = [At::App, At::Title, At::Site, At::Document, At::Folder];
-    pub fn title(self) -> &'static str {
-        ["App", "Title", "Site", "Document", "Folder"][self as usize]
-    }
-}
+pub use umodo_sdk::meanwhile::At;
 
 /// Time where something has a certain text belongs to a project.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -53,18 +35,8 @@ impl Default for On {
 
 impl Rule {
     pub fn fits(&self, s: &Seen) -> bool {
-        let has = self.has.trim().to_lowercase().replace('\\', "/");
-        if !self.on.0 || has.is_empty() {
-            return false;
-        }
-        let low = |s: &str| s.to_lowercase();
-        match self.at {
-            At::App => low(&s.app) == has,
-            At::Title => low(&s.title).contains(&has),
-            At::Site => { let x = low(&s.site); x == has || x.strip_suffix(&has).is_some_and(|r| r.ends_with('.')) }
-            At::Document => low(&s.document).contains(&has),
-            At::Folder => { let (d, f) = (low(&s.document), format!("{}/", has.trim_end_matches('/'))); d.starts_with(&f) || d.contains(&format!("/{f}")) }
-        }
+        let x = match self.at { At::App => &s.app, At::Title => &s.title, At::Site => &s.site, At::Document | At::Folder => &s.document };
+        self.on.0 && self.at.fits(&At::plain(&self.has), &x.to_lowercase())
     }
 }
 
